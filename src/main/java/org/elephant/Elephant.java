@@ -53,6 +53,7 @@ import org.elephant.actions.AbstractElephantAction;
 import org.elephant.actions.BackTrackAction;
 import org.elephant.actions.BdvColoringService;
 import org.elephant.actions.BdvContextService;
+import org.elephant.actions.BdvNavigationFixService;
 import org.elephant.actions.BdvViewMouseMotionService;
 import org.elephant.actions.ChangeDetectionTagSetColorsAction;
 import org.elephant.actions.ChangeEllipsoidSizeAction;
@@ -418,6 +419,8 @@ public class Elephant extends AbstractContextual implements MamutPlugin, UpdateL
 		new BdvColoringService().init( pluginAppModel );
 		// BdvContextService
 		bdvContextService.init( pluginAppModel );
+		// BdvNavigationFixService (workaround for Mastodon 1.0.0-beta-36)
+		new BdvNavigationFixService().init( pluginAppModel );
 		// ElephantStatusService
 		elephantStatusService.elephantServerStatusListeners().add( ( ElephantServerStatusListener ) showControlPanelAction );
 		elephantStatusService.init( pluginAppModel );

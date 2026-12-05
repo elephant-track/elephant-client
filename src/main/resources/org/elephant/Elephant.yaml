@@ -432,6 +432,10 @@
   contexts: [bdv]
   triggers: [shift B]
 - !mapping
+  action: toggle blending mode
+  contexts: [bdv]
+  triggers: [not mapped]
+- !mapping
   action: toggle fused mode
   contexts: [bdv]
   triggers: [M]
