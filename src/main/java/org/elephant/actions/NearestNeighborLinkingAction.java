@@ -30,9 +30,7 @@
 package org.elephant.actions;
 
 import java.net.HttpURLConnection;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -53,8 +51,10 @@ import org.elephant.actions.mixins.ElephantGraphActionMixin;
 import org.elephant.actions.mixins.ElephantGraphTagActionMixin;
 import org.elephant.actions.mixins.ElephantUtils;
 import org.elephant.actions.mixins.SpatioTemporalIndexActionMinxin;
+import org.mastodon.collection.IntRefMap;
 import org.mastodon.collection.RefCollections;
 import org.mastodon.collection.RefList;
+import org.mastodon.collection.RefMaps;
 import org.mastodon.kdtree.IncrementalNearestNeighborSearch;
 import org.mastodon.mamut.KeyConfigScopes;
 import org.mastodon.mamut.model.Link;
@@ -305,7 +305,15 @@ public class NearestNeighborLinkingAction extends AbstractElephantDatasetAction
 				spotFilter = spotFilter.and( spot -> spot.incomingEdges().size() == 0 );
 				if ( mode == NearestNeighborLinkingActionMode.AROUND_MOUSE )
 					spotFilter = spotFilter.and( spot -> ElephantUtils.spotIsInside( spot, cropBoxOrigin, cropBoxSize ) );
-				addSpotsToJsonFlow( getGraph().vertices(), jsonSpots, spotFilter );
+				getSpatioTemporalIndex().readLock().lock();
+				try
+				{
+					addSpotsToJsonFlow( getSpatioTemporalIndex().getSpatialIndex( timepoint ), jsonSpots, spotFilter );
+				}
+				finally
+				{
+					getSpatioTemporalIndex().readLock().unlock();
+				}
 			}
 			finally
 			{
@@ -375,7 +383,7 @@ public class NearestNeighborLinkingAction extends AbstractElephantDatasetAction
 		final Tag trackingApprovedTag = getTag( getTrackingTagSet(), TRACKING_APPROVED_TAG_NAME );
 		final Tag trackingUnlabeledTag = getTag( getTrackingTagSet(), TRACKING_UNLABELED_TAG_NAME );
 
-		final List< Integer > linkedSpotIds = new ArrayList<>();
+		final Set< Integer > linkedSpotIds = new HashSet<>();
 		final Map< Integer, Double > distMap = new HashMap<>();
 		final Map< Integer, Double > sqDispMap = new HashMap<>();
 		final Set< Integer > interpolatedIdSet = new HashSet<>();
@@ -386,6 +394,8 @@ public class NearestNeighborLinkingAction extends AbstractElephantDatasetAction
 		final Spot sourceRef = getGraph().vertexRef();
 		final Spot targetRef = getGraph().vertexRef();
 		final Spot newSpotRef = getGraph().vertexRef();
+		final Spot spotRef = getGraph().vertexRef();
+		final Spot tmpRef = getGraph().vertexRef();
 		final Link edgeRef = getGraph().edgeRef();
 
 		final RealPoint point = new RealPoint( 3 );
@@ -406,8 +416,19 @@ public class NearestNeighborLinkingAction extends AbstractElephantDatasetAction
 		try
 		{
 			final RefList< Link > linksToRemove = RefCollections.createRefList( getGraph().edges() );
-			final Supplier< Stream< Spot > > spotSupplier =
-					() -> getGraph().vertices().stream().filter( s -> s.getTimepoint() == timepoint );
+			// Build an id -> spot lookup for the current timepoint once, instead of
+			// scanning all vertices in the graph for every spot (O(N^2)).
+			final IntRefMap< Spot > spotsAtTimepoint = RefMaps.createIntRefMap( getGraph().vertices(), -1 );
+			getSpatioTemporalIndex().readLock().lock();
+			try
+			{
+				for ( final Spot s : getSpatioTemporalIndex().getSpatialIndex( timepoint ) )
+					spotsAtTimepoint.put( s.getInternalPoolIndex(), s, tmpRef );
+			}
+			finally
+			{
+				getSpatioTemporalIndex().readLock().unlock();
+			}
 			for ( int n = 0; n < 5; n++ )
 			{
 				for ( final JsonValue jsonValue : jsonSpots )
@@ -416,10 +437,10 @@ public class NearestNeighborLinkingAction extends AbstractElephantDatasetAction
 					final int spotId = jsonSpot.get( "id" ).asInt();
 					if ( linkedSpotIds.contains( spotId ) )
 						continue;
-					final Spot spot = spotSupplier.get().filter( s -> s.getInternalPoolIndex() == spotId ).findFirst().orElse( null );
+					final Spot spot = spotsAtTimepoint.get( spotId, spotRef );
 					if ( spot == null )
 					{
-						getClientLogger().info( "spot " + spot + " was not found" );
+						getClientLogger().info( "spot " + spotId + " was not found" );
 					}
 					else
 					{
@@ -551,6 +572,8 @@ public class NearestNeighborLinkingAction extends AbstractElephantDatasetAction
 			getGraph().releaseRef( sourceRef );
 			getGraph().releaseRef( targetRef );
 			getGraph().releaseRef( newSpotRef );
+			getGraph().releaseRef( spotRef );
+			getGraph().releaseRef( tmpRef );
 		}
 		catch ( final Exception e )
 		{
@@ -564,7 +587,7 @@ public class NearestNeighborLinkingAction extends AbstractElephantDatasetAction
 		}
 	}
 
-	private void addSpotsToJsonFlow( final Collection< Spot > spots, final JsonArray jsonSpots, Predicate< Spot > filter )
+	private void addSpotsToJsonFlow( final Iterable< Spot > spots, final JsonArray jsonSpots, Predicate< Spot > filter )
 	{
 		final double[] pos = new double[ 3 ];
 		final double[][] cov = new double[ 3 ][ 3 ];
