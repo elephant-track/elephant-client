@@ -34,6 +34,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.List;
 
 import org.mastodon.ui.keymap.KeymapParser;
 import org.scijava.plugin.Parameter;
@@ -41,6 +42,8 @@ import org.scijava.plugin.Plugin;
 import org.scijava.plugin.PluginService;
 import org.scijava.service.AbstractService;
 import org.scijava.service.Service;
+import org.scijava.ui.behaviour.io.InputTriggerDescription;
+import org.scijava.ui.behaviour.io.yaml.YamlConfigIO;
 
 /**
  * Helper class to inject the Elephant keymap.
@@ -58,6 +61,19 @@ public class ElephantKeyMapService extends AbstractService
 	private static final String ELEPHANT_KEYMAP_FILENAME = "Elephant.yaml";
 
 	private static final String ELEPHANT_KEYMAP_NAME = "Elephant";
+
+	/**
+	 * Mappings that must be present in the Elephant keymap. They are added to
+	 * an existing user keymap if the corresponding action is not configured
+	 * there yet, e.g., to unmap default shortcuts of newly introduced actions
+	 * in Mastodon/BigDataViewer that conflict with ELEPHANT shortcuts.
+	 */
+	private static final InputTriggerDescription[] REQUIRED_MAPPINGS = new InputTriggerDescription[] {
+			// Since bigdataviewer-core 10.6.5 (used from Mastodon 1.0.0-beta-36),
+			// "toggle blending mode" is mapped to "U" by default, which
+			// overrides "[elephant] update detection labels" in BDV windows.
+			new InputTriggerDescription( new String[] { "not mapped" }, "toggle blending mode", "bdv" ),
+	};
 
 	public ElephantKeyMapService()
 	{
@@ -83,7 +99,46 @@ public class ElephantKeyMapService extends AbstractService
 				e.printStackTrace();
 			}
 		}
+		else
+		{
+			addMissingMappings( elephantKeymapFile );
+		}
 		new KeymapParser().addKeymap( ELEPHANT_KEYMAP_NAME ).dump();
+	}
+
+	/**
+	 * Add {@link #REQUIRED_MAPPINGS} to an existing keymap file if their actions
+	 * are not configured there yet. Existing mappings are kept as they are.
+	 *
+	 * @param keymapFile
+	 *            the keymap file to update.
+	 */
+	private static void addMissingMappings( final File keymapFile )
+	{
+		try
+		{
+			final List< InputTriggerDescription > descriptions = YamlConfigIO.read( keymapFile.getAbsolutePath() );
+			// Do not overwrite a keymap file that could not be parsed.
+			if ( descriptions.isEmpty() )
+				return;
+			boolean modified = false;
+			for ( final InputTriggerDescription required : REQUIRED_MAPPINGS )
+			{
+				final boolean exists = descriptions.stream()
+						.anyMatch( description -> required.getAction().equals( description.getAction() ) );
+				if ( !exists )
+				{
+					descriptions.add( required );
+					modified = true;
+				}
+			}
+			if ( modified )
+				YamlConfigIO.write( descriptions, keymapFile.getAbsolutePath() );
+		}
+		catch ( final Exception e )
+		{
+			e.printStackTrace();
+		}
 	}
 
 }
